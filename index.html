@@ -1,0 +1,476 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Web Studio v3 — Advanced Multi-Input Switcher</title>
+  <style>
+    :root{ --bg:#f4f4f9; --panel:#fff; --accent:#007bff; --muted:#666 }
+    body{font-family:Inter,system-ui,Segoe UI,Roboto,'Helvetica Neue',Arial,sans-serif;background:var(--bg);color:#222;margin:0;padding:20px}
+    header{display:flex;align-items:center;justify-content:space-between;gap:12px}
+    h1{margin:0;color:var(--accent)}
+    .top-controls{display:flex;gap:10px;align-items:center}
+    button{background:#eee;border:0;padding:8px 12px;border-radius:8px;cursor:pointer}
+    button.primary{background:#28a745;color:#fff}
+    button.danger{background:#dc3545;color:#fff}
+    main{display:flex;gap:18px;margin-top:18px}
+    .left{width:420px}
+    .right{flex:1;min-height:400px}
+
+    .inputs{display:flex;flex-direction:column;gap:10px}
+    .input-card{background:var(--panel);padding:10px;border-radius:10px;box-shadow:0 2px 6px rgba(0,0,0,.06);display:flex;gap:10px;align-items:center}
+    .input-card video{width:120px;height:90px;background:#000;border-radius:6px;object-fit:cover}
+    .meta{flex:1;text-align:left}
+    .meta h4{margin:0 0 6px 0;color:var(--accent)}
+    .meta .row{display:flex;gap:8px;align-items:center;margin-bottom:6px}
+    .small{font-size:13px;color:var(--muted)}
+
+    .studio{background:var(--panel);padding:12px;border-radius:12px;box-shadow:0 6px 20px rgba(0,0,0,.08);height:100%;display:flex;flex-direction:column}
+    .program{flex:1;position:relative;border-radius:8px;overflow:hidden;background:#000;display:flex;align-items:center;justify-content:center}
+    #programCanvas{width:100%;height:100%;display:block}
+    .controls-bottom{display:flex;gap:8px;align-items:center;margin-top:10px}
+    .pip{position:absolute;right:16px;bottom:16px;width:180px;height:120px;border-radius:8px;box-shadow:0 6px 18px rgba(0,0,0,.35);cursor:grab;}
+    .pip.dragging{cursor:grabbing}
+    select, input[type=range]{padding:6px;border-radius:6px;border:1px solid #ddd}
+    .status{font-size:13px;color:var(--muted)}
+
+    footer{margin-top:12px;font-size:13px;color:var(--muted)}
+  </style>
+</head>
+<body>
+  <header>
+    <h1>🎥 Web Studio v3 — Advanced Switcher</h1>
+    <div class="top-controls">
+      <button id="addImageInputBtn">+ Input Gambar</button>
+      <button id="addVideoFileInputBtn">+ Input Video File</button>
+      <button id="addInputBtn">+ Tambah Input</button>
+      <button id="refreshDevicesBtn">Refresh Kamera</button>
+      <button id="startAllBtn" class="primary">Mulai Semua</button>
+      <button id="stopAllBtn" class="danger">Hentikan Semua</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="left">
+      <div class="inputs" id="inputsList">
+        <!-- input cards muncul di sini -->
+      </div>
+    </section>
+
+    <section class="right">
+      <div class="studio">
+        <div class="program" id="programWrap">
+          <!-- Overlay Logo & Text -->
+          <img id="logoOverlay" src="" style="display:none; position:absolute; top:20px; left:20px; width:120px; opacity:0.9; cursor:move;" />
+          <div id="marqueeText" style="display:none; position:absolute; bottom:10px; left:0; width:100%; white-space:nowrap; font-size:24px; color:red; font-weight:bold; animation: marquee 12s linear infinite;">
+            SMPN 9 TENGGARONG ● LIVE STREAM
+          </div>
+          <style>@keyframes marquee{0%{transform:translateX(100%);}100%{transform:translateX(-100%);}}</style>
+          <canvas id="programCanvas"></canvas>
+          <!-- PiP element (video tag used for drag/preview) -->
+          <video id="pipPreview" class="pip" muted playsinline></video>
+        </div>
+
+        <div class="controls-bottom">
+          <label class="small">Output Utama:</label>
+          <select id="mainSelect"></select>
+
+          <label class="small">PiP Source:</label>
+          <select id="pipSelect"></select>
+
+          <label class="small">Transisi:</label>
+          <select id="transitionSelect">
+            <option value="cut">Cut</option>
+            <option value="fade">Fade</option>
+          </select>
+
+          <button id="takeBtn">Take</button>
+          <button id="togglePipBtn">Toggle PiP</button>
+
+          <button id="recordBtn">Mulai Rekam</button>
+          <a id="downloadLink" style="display:none" download="recording.webm">Download</a>
+
+          <div style="margin-left:auto;text-align:right">
+            <div class="status" id="status">Status: Idle</div>
+            <div class="status" id="recTime"></div>
+          </div>
+        </div>
+      </div>
+
+    </section>
+  </main>
+
+  <footer>
+    Tip: Beri izin kamera sekali ketika diminta. Jika label kamera kosong, klik "Refresh Kamera".
+  </footer>
+
+<script>
+// =========== Utility & State ===========
+let availableDevices = [];
+let inputs = []; // {id, label, deviceId, stream, videoElem, started}
+let inputCount = 0;
+const maxInputs = 8;
+
+const programCanvas = document.getElementById('programCanvas');
+const ctx = programCanvas.getContext('2d');
+const pipPreview = document.getElementById('pipPreview');
+const inputsList = document.getElementById('inputsList');
+const mainSelect = document.getElementById('mainSelect');
+const pipSelect = document.getElementById('pipSelect');
+const transitionSelect = document.getElementById('transitionSelect');
+const takeBtn = document.getElementById('takeBtn');
+const togglePipBtn = document.getElementById('togglePipBtn');
+const recordBtn = document.getElementById('recordBtn');
+const downloadLink = document.getElementById('downloadLink');
+const statusEl = document.getElementById('status');
+const recTimeEl = document.getElementById('recTime');
+
+let programWidth = 1280; // internal canvas size
+let programHeight = 720;
+programCanvas.width = programWidth;
+programCanvas.height = programHeight;
+
+let programState = {
+  mainId: null,
+  pipId: null,
+  pipVisible: true,
+  transition: 'cut',
+  transitionT: 1, // 0..1 progress (for fade)
+  transitioning: false
+};
+
+// Recorder
+let recorder = null;
+let recordedChunks = [];
+let recordingStart = null;
+
+// draw loop
+let rafId = null;
+
+// PiP drag
+let pipPos = { x: programWidth - 200, y: programHeight - 140, w: 180, h: 120 };
+let pipDrag = { dragging:false, offsetX:0, offsetY:0 };
+
+// =========== Device Discovery ===========
+async function refreshDevices() {
+  try {
+    // request permission to reveal labels
+    await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+  } catch(e){
+    console.warn('Permission denied or not given yet. Some labels may be empty.');
+  }
+  const devices = await navigator.mediaDevices.enumerateDevices();
+  availableDevices = devices.filter(d => d.kind === 'videoinput');
+  renderDeviceOptions();
+}
+
+function renderDeviceOptions(){
+  const list = availableDevices.map(d => ({ id:d.deviceId, label: d.label || 'Kamera - ' + (availableDevices.indexOf(d)+1) }));
+  // update selects for adding new inputs
+}
+
+// =========== Inputs Management ===========
+function createInputCard(preferredDeviceId=null){
+  if (inputCount >= maxInputs) return;
+  inputCount++;
+  const id = 'input-' + Date.now() + '-' + inputCount;
+  const video = document.createElement('video');
+  video.autoplay = true; video.playsInline = true; video.muted = true; video.width = 320; video.height = 240;
+
+  const card = document.createElement('div');
+  card.className = 'input-card';
+  card.id = 'card-' + id;
+
+  const labelEl = document.createElement('div');
+  labelEl.className = 'meta';
+  labelEl.innerHTML = `<h4>Input ${inputCount}</h4>`;
+
+  const row1 = document.createElement('div'); row1.className='row';
+  const select = document.createElement('select');
+  select.style.minWidth='160px';
+  // populate options
+  availableDevices.forEach((d,i)=>{ const o=document.createElement('option'); o.value=d.deviceId; o.textContent=d.label||('Kamera '+(i+1)); select.appendChild(o); });
+  if (preferredDeviceId) select.value = preferredDeviceId;
+
+  const startBtn = document.createElement('button'); startBtn.textContent='Start';
+  const stopBtn = document.createElement('button'); stopBtn.textContent='Stop'; stopBtn.disabled=true;
+  const onAirBtn = document.createElement('button'); onAirBtn.textContent='Set Main';
+  const pipBtn = document.createElement('button'); pipBtn.textContent='Set PiP';
+  const removeBtn = document.createElement('button'); removeBtn.textContent='Hapus';
+
+  row1.appendChild(select); row1.appendChild(startBtn); row1.appendChild(stopBtn);
+  row1.appendChild(onAirBtn); row1.appendChild(pipBtn); row1.appendChild(removeBtn);
+
+  labelEl.appendChild(row1);
+
+  const row2 = document.createElement('div'); row2.className='row';
+  const statusSmall = document.createElement('div'); statusSmall.className='small'; statusSmall.textContent='Status: idle';
+  row2.appendChild(statusSmall);
+  labelEl.appendChild(row2);
+
+  card.appendChild(video);
+  card.appendChild(labelEl);
+  inputsList.appendChild(card);
+
+  const inputObj = { id, label: 'Input ' + inputCount, deviceId: select.value || (availableDevices[0] && availableDevices[0].deviceId), videoElem: video, stream: null, started:false, cardEl: card, selectEl: select, statusEl: statusSmall };
+  inputs.push(inputObj);
+
+  // hooks
+  select.onchange = (e)=>{ inputObj.deviceId = e.target.value; }
+  startBtn.onclick = async ()=>{
+    await startInput(inputObj);
+    startBtn.disabled = true; stopBtn.disabled = false; inputObj.statusEl.textContent='Status: running';
+    refreshSelectors();
+  }
+  stopBtn.onclick = ()=>{ stopInput(inputObj); startBtn.disabled=false; stopBtn.disabled=true; inputObj.statusEl.textContent='Status: stopped'; refreshSelectors(); }
+  onAirBtn.onclick = ()=>{ programState.mainId = inputObj.id; statusEl.textContent = 'Status: Main set to ' + inputObj.label; refreshSelectors(); }
+  pipBtn.onclick = ()=>{ programState.pipId = inputObj.id; pipPreview.style.display='block'; if (inputObj.videoElem.srcObject) pipPreview.srcObject = inputObj.videoElem.srcObject; statusEl.textContent = 'PiP set to ' + inputObj.label; refreshSelectors(); }
+  removeBtn.onclick = ()=>{ removeInput(inputObj); }
+
+  // return
+  return inputObj;
+}
+
+async function startInput(inputObj){
+  try{
+    if (inputObj.stream) { inputObj.stream.getTracks().forEach(t=>t.stop()); inputObj.stream=null; }
+    const constraints = { video: { deviceId: inputObj.deviceId ? { exact: inputObj.deviceId } : undefined }, audio:false };
+    const s = await navigator.mediaDevices.getUserMedia(constraints);
+    inputObj.stream = s; inputObj.videoElem.srcObject = s; inputObj.started = true; inputObj.statusEl.textContent='Status: running';
+    // if pip selected and matches, update pip preview
+    if (programState.pipId === inputObj.id){ pipPreview.srcObject = s; }
+  }catch(e){ console.error('startInput error', e); inputObj.statusEl.textContent = 'Status: error'; alert('Gagal akses kamera: ' + (e.message || e)); }
+}
+
+function stopInput(inputObj){
+  if (inputObj.stream){ inputObj.stream.getTracks().forEach(t=>t.stop()); inputObj.stream=null; inputObj.started=false; inputObj.videoElem.srcObject=null; }
+}
+
+function removeInput(inputObj){
+  stopInput(inputObj);
+  inputs = inputs.filter(i=>i.id!==inputObj.id);
+  inputObj.cardEl.remove();
+  refreshSelectors();
+}
+
+function refreshSelectors(){
+  // mainSelect and pipSelect options
+  mainSelect.innerHTML = '';
+  pipSelect.innerHTML = '';
+  inputs.forEach(i=>{
+    const o1 = document.createElement('option'); o1.value = i.id; o1.textContent = i.label; if (programState.mainId===i.id) o1.selected=true; mainSelect.appendChild(o1);
+    const o2 = document.createElement('option'); o2.value = i.id; o2.textContent = i.label; if (programState.pipId===i.id) o2.selected=true; pipSelect.appendChild(o2);
+  });
+}
+
+// =========== All/Stop Helpers ===========
+async function startAll(){
+  for(const inp of inputs){ if (!inp.started) { try{ await startInput(inp); }catch(e){console.warn(e);} } }
+  statusEl.textContent='Status: Semua input di-start';
+  refreshSelectors();
+}
+function stopAll(){ inputs.forEach(i=>stopInput(i)); statusEl.textContent='Status: Semua input dihentikan'; refreshSelectors(); }
+
+// =========== Rendering Program Canvas ===========
+function drawProgram(){
+  const main = inputs.find(i=>i.id===programState.mainId);
+  const pip = inputs.find(i=>i.id===programState.pipId);
+
+  ctx.clearRect(0,0,programWidth,programHeight);
+  // background
+  ctx.fillStyle='#000'; ctx.fillRect(0,0,programWidth,programHeight);
+
+  // draw main
+  if (main && main.videoElem && main.videoElem.readyState >= 2){
+    if (programState.transitioning && programState.transition === 'fade' && programState.transitionT < 1){
+      // crossfade between previousMainFrame and current main
+      const prev = programState.prevMainFrame;
+      if (prev){ ctx.globalAlpha = 1 - programState.transitionT; ctx.drawImage(prev,0,0,programWidth,programHeight); }
+      ctx.globalAlpha = programState.transitionT;
+      ctx.drawImage(main.videoElem,0,0,programWidth,programHeight);
+      ctx.globalAlpha = 1;
+      programState.transitionT += 0.04; if (programState.transitionT>=1){ programState.transitionT=1; programState.transitioning=false; }
+    } else {
+      // normal draw
+      ctx.drawImage(main.videoElem,0,0,programWidth,programHeight);
+    }
+  } else {
+    // show placeholder
+    ctx.fillStyle='#111'; ctx.fillRect(0,0,programWidth,programHeight);
+    ctx.fillStyle='#888'; ctx.font='28px sans-serif'; ctx.fillText('No Main Source', programWidth/2 - 100, programHeight/2);
+  }
+
+  // draw PiP
+  if (programState.pipVisible && pip && pip.videoElem && pip.videoElem.readyState >= 2){
+    // calculate pip position scaled to canvas size
+    const sx = pipPos.x / programWidth * programCanvas.clientWidth; // not used, we'll draw by internal coords
+    ctx.drawImage(pip.videoElem, pipPos.x, pipPos.y, pipPos.w, pipPos.h);
+  }
+
+  // outline and on-air label
+  ctx.strokeStyle='rgba(255,255,255,0.6)'; ctx.lineWidth=2; ctx.strokeRect(0,0,programWidth,programHeight);
+
+  rafId = requestAnimationFrame(drawProgram);
+}
+
+function takeTransition(){
+  // when take pressed, perform transition from current main to selected main
+  const selectedId = mainSelect.value;
+  if (!selectedId) return;
+  const newMain = inputs.find(i=>i.id===selectedId);
+  if (!newMain) return;
+
+  if (programState.transition === 'cut'){
+    programState.mainId = selectedId; statusEl.textContent='Status: Cut to ' + newMain.label; return;
+  }
+  if (programState.transition === 'fade'){
+    // capture previous main frame into offscreen canvas
+    const prevMain = inputs.find(i=>i.id===programState.mainId);
+    if (prevMain && prevMain.videoElem && prevMain.videoElem.readyState>=2){
+      const off = document.createElement('canvas'); off.width = programWidth; off.height = programHeight; const offCtx = off.getContext('2d'); offCtx.drawImage(prevMain.videoElem,0,0,programWidth,programHeight);
+      programState.prevMainFrame = off; programState.mainId = selectedId; programState.transitioning = true; programState.transitionT = 0; statusEl.textContent='Status: Fading to ' + newMain.label;
+    } else {
+      programState.mainId = selectedId; statusEl.textContent='Status: Set main (no previous frame)';
+    }
+  }
+}
+
+// =========== PiP Dragging / UI sync ===========
+function setupPipDrag(){
+  let startX, startY;
+  pipPreview.onpointerdown = (e)=>{
+    pipDrag.dragging = true; pipPreview.classList.add('dragging');
+    startX = e.clientX; startY = e.clientY;
+    pipDrag.offsetX = e.clientX - pipPreview.offsetLeft; pipDrag.offsetY = e.clientY - pipPreview.offsetTop;
+    pipPreview.setPointerCapture(e.pointerId);
+  }
+  pipPreview.onpointermove = (e)=>{
+    if (!pipDrag.dragging) return;
+    const wrap = document.getElementById('programWrap');
+    const rect = wrap.getBoundingClientRect();
+    let nx = e.clientX - rect.left - pipDrag.offsetX;
+    let ny = e.clientY - rect.top - pipDrag.offsetY;
+    // clamp
+    nx = Math.max(8, Math.min(rect.width - pipPreview.clientWidth - 8, nx));
+    ny = Math.max(8, Math.min(rect.height - pipPreview.clientHeight - 8, ny));
+    pipPreview.style.left = nx + 'px'; pipPreview.style.top = ny + 'px';
+
+    // update internal pipPos in canvas coordinates
+    const scaleX = programWidth / rect.width; const scaleY = programHeight / rect.height;
+    pipPos.x = nx * scaleX; pipPos.y = ny * scaleY;
+  }
+  pipPreview.onpointerup = (e)=>{ pipDrag.dragging=false; pipPreview.classList.remove('dragging'); pipPreview.releasePointerCapture(e.pointerId); }
+}
+
+// =========== Recorder ===========
+function startRecording(){
+  // draw loop already running; capture stream from canvas
+  recordedChunks = [];
+  const stream = programCanvas.captureStream(30); // 30fps
+  recorder = new MediaRecorder(stream, { mimeType: 'video/webm;codecs=vp8' });
+  recorder.ondataavailable = (e)=>{ if (e.data && e.data.size) recordedChunks.push(e.data); }
+  recorder.onstop = ()=>{
+    const blob = new Blob(recordedChunks, { type: 'video/webm' });
+    const url = URL.createObjectURL(blob);
+    downloadLink.href = url; downloadLink.style.display='inline-block'; downloadLink.textContent='Download Rekaman';
+  }
+  recorder.start(); recordingStart = Date.now(); recordTimer = setInterval(()=>{ const s = Math.floor((Date.now()-recordingStart)/1000); recTimeEl.textContent = 'Rec: ' + Math.floor(s/60).toString().padStart(2,'0')+':'+(s%60).toString().padStart(2,'0'); }, 500);
+  statusEl.textContent='Status: Recording';
+}
+function stopRecording(){ if (recorder && recorder.state !== 'inactive') recorder.stop(); recorder=null; clearInterval(recordTimer); recTimeEl.textContent=''; statusEl.textContent='Status: Recording stopped'; }
+
+// =========== Init & Bindings ===========
+async function init(){
+  await refreshDevices();
+  // create 3 default inputs
+  createInputCard(availableDevices[0] && availableDevices[0].deviceId);
+  createInputCard(availableDevices[1] && availableDevices[1].deviceId);
+  createInputCard(availableDevices[2] && availableDevices[2].deviceId);
+  refreshSelectors();
+
+  // start draw loop
+  drawProgram();
+
+  // wire UI
+  document.getElementById('addInputBtn').onclick = ()=>{ createInputCard(availableDevices[ inputs.length ] && availableDevices[ inputs.length ].deviceId); refreshSelectors(); }
+  document.getElementById('refreshDevicesBtn').onclick = refreshDevices;
+  document.getElementById('startAllBtn').onclick = startAll;
+  document.getElementById('stopAllBtn').onclick = stopAll;
+  mainSelect.onchange = ()=>{ /* do nothing until Take */ }
+  pipSelect.onchange = ()=>{ programState.pipId = pipSelect.value; const p = inputs.find(i=>i.id===programState.pipId); if (p && p.stream) pipPreview.srcObject = p.stream; }
+  transitionSelect.onchange = ()=>{ programState.transition = transitionSelect.value; }
+  takeBtn.onclick = takeTransition;
+  togglePipBtn.onclick = ()=>{ programState.pipVisible = !programState.pipVisible; pipPreview.style.display = programState.pipVisible ? 'block' : 'none'; }
+  recordBtn.onclick = ()=>{ if (!recorder){ startRecording(); recordBtn.textContent='Stop Rekam'; } else { stopRecording(); recordBtn.textContent='Mulai Rekam'; } }
+
+  setupPipDrag();
+}
+
+// resize handling to match CSS display size
+function fitCanvasToContainer(){
+  const wrap = document.getElementById('programWrap');
+  const rect = wrap.getBoundingClientRect();
+  // we keep internal canvas size fixed (programWidth x programHeight) but CSS scales it to rect
+  programCanvas.style.width = rect.width + 'px'; programCanvas.style.height = rect.height + 'px';
+  // position pipPreview initial
+  pipPreview.style.position='absolute'; pipPreview.style.width = pipPos.w + 'px'; pipPreview.style.height = pipPos.h + 'px';
+  pipPreview.style.left = (pipPos.x / programWidth * rect.width) + 'px'; pipPreview.style.top = (pipPos.y / programHeight * rect.height) + 'px';
+}
+window.addEventListener('resize', fitCanvasToContainer);
+window.addEventListener('orientationchange', fitCanvasToContainer);
+
+// start
+init().then(()=>{ fitCanvasToContainer(); statusEl.textContent='Status: Ready'; }).catch(e=>{ console.error(e); statusEl.textContent='Status: Error initializing'; });
+
+// === Custom Inputs for Image & Video File ===
+const addImageInputBtn = document.getElementById('addImageInputBtn');
+const addVideoFileInputBtn = document.getElementById('addVideoFileInputBtn');
+
+addImageInputBtn.onclick = () => {
+  const inputObj = createInputCard();
+  const imagePicker = document.createElement('input');
+  imagePicker.type = 'file';
+  imagePicker.accept = 'image/*';
+  imagePicker.onchange = (e)=>{
+    const file = e.target.files[0];
+    if(!file) return;
+    const url = URL.createObjectURL(file);
+    inputObj.videoElem.src = url;
+    inputObj.started = true;
+  };
+  imagePicker.click();
+};
+
+addVideoFileInputBtn.onclick = () => {
+  const inputObj = createInputCard();
+  const videoPicker = document.createElement('input');
+  videoPicker.type = 'file';
+  videoPicker.accept = 'video/*';
+  videoPicker.onchange = (e)=>{
+    const file = e.target.files[0];
+    if(!file) return;
+    const url = URL.createObjectURL(file);
+    inputObj.videoElem.src = url;
+    inputObj.videoElem.loop = true;
+    inputObj.videoElem.play();
+    inputObj.started = true;
+  };
+  videoPicker.click();
+};
+
+// === Logo & Marquee Control ===
+window.enableLogo = (url)=>{
+  const logo = document.getElementById('logoOverlay');
+  logo.src = url;
+  logo.style.display = 'block';
+};
+
+window.enableMarquee = (text)=>{
+  const mq = document.getElementById('marqueeText');
+  mq.textContent = text;
+  mq.style.display = 'block';
+};
+
+</script>
+</body>
+</html>
